@@ -29,12 +29,12 @@ GITHUB_REPO = os.environ.get("GITHUB_REPO", "alpeshbaria1434-svg/AllRounder-AI-S
 GITHUB_FILE = "main.py"
 
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
-
 FALLBACK_MODELS = [
+    "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
 ]
+
 
 OPENROUTER_MODELS = {
     "DeepSeek": "deepseek/deepseek-r1-0528:free",
