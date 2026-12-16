@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="All-Rounder AI Backend Server", version="4.0")
+app = FastAPI(title="All-Rounder AI Backend Server", version="5.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -46,6 +46,10 @@ class ChatRequest(BaseModel):
 
 class AgentRequest(BaseModel):
     command: str
+    memory_context: str = ""
+
+class ToolRequest(BaseModel):
+    prompt: str
     memory_context: str = ""
 
 class CouncilRequest(BaseModel):
@@ -131,11 +135,39 @@ def call_github_gpt(prompt: str) -> str:
 @app.get("/")
 def home():
     return {
-        "status": "All-Rounder AI Server v4.0 (Agent Ready) is Live!",
+        "status": "All-Rounder AI Server v5.0 (Mini-Tool Studio Ready) is Live!",
         "gemini_ready": bool(GEMINI_API_KEY),
         "openrouter_ready": bool(OPENROUTER_API_KEY),
         "github_gpt_ready": bool(GITHUB_TOKEN),
     }
+
+@app.post("/build-tool")
+def build_mini_tool(req: ToolRequest):
+    builder_prompt = f"""તમે એક Expert Mobile Web-App & Widget Developer છો.
+યુઝરની માંગ: "{req.prompt}"
+યુઝરની મેમરી: {req.memory_context}
+
+તમારે એક સંપૂર્ણ, મોબાઈલ-ફ્રેન્ડલી, સુંદર અને તરત કામ કરતી Single-File HTML/CSS/JS મિની-એપ (Widget) બનાવવાની છે.
+નિયમો:
+1. પહેલી જ લાઈનમાં માત્ર ટૂલનું ટૂંકું નામ આ ફોર્મેટમાં લખો: TITLE: <નામ>
+2. બીજી લાઈનથી સીધો <!DOCTYPE html> થી </html> સુધીનો સંપૂર્ણ કોડ લખો (કોઈ ```html માર્કડાઉન કે વધારાનું લખાણ નહીં).
+3. બધું CSS અને JS આ જ ફાઈલમાં અંદર (inline) રાખો — કોઈ બહારની CDN લિંક ન વાપરવી જેથી ઓફલાઈન પણ ચાલે.
+4. ડેટા સેવ કરવા માટે localStorage નો ઉપયોગ કરો.
+5. બટનો મોટા, ક્લીન અને મોબાઈલ ટચ માટે સરળ રાખો, અને લખાણ ગુજરાતી/સરળ અંગ્રેજીમાં રાખો.
+"""
+    raw = smart_gemini(builder_prompt, use_search=False).strip()
+    title = "Custom Mini-Tool"
+    html_code = raw
+
+    lines = raw.splitlines()
+    if lines and lines[0].upper().startswith("TITLE:"):
+        title = lines[0].split(":", 1)[1].strip() or title
+        html_code = "\n".join(lines[1:]).strip()
+
+    if html_code.startswith("```"):
+        html_code = html_code.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+
+    return {"title": title, "html": html_code}
 
 @app.post("/agent")
 def autonomous_agent(req: AgentRequest):
@@ -146,20 +178,20 @@ def autonomous_agent(req: AgentRequest):
 તમારે નક્કી કરવાનું છે કે યુઝર ફોનમાં કયું કામ કરાવવા માંગે છે અને ફક્ત નીચેના JSON ફોર્મેટમાં જ જવાબ આપવાનો છે (કોઈ વધારાનું લખાણ નહીં):
 {{
   "action": "open_youtube | set_alarm | open_whatsapp | open_url | dial_number | open_app | web_search | chat",
-  "target": "જરૂરી ડેટા (જેમ કે YouTube સર્ચ શબ્દ, એલાર્મનો સમય HH:MM 24-hour ફોર્મેટમાં, WhatsApp મેસેજ, URL, ફોન નંબર, અથવા એપનું નામ: camera/settings/maps/calculator)",
-  "extra": "વધારાની માહિતી (જેમ કે એલાર્મનું નામ અથવા Maps લોકેશન)",
+  "target": "જરૂરી ડેટા",
+  "extra": "વધારાની માહિતી",
   "reply": "ગુજરાતીમાં યુઝરને આપવાનો ટૂંકો જવાબ"
 }}
 
 નિયમો:
-1. જો યુઝર YouTube પર કંઈ જોવા/શોધવા કહે -> action="open_youtube", target="સર્ચ ટોપિક".
-2. જો યુઝર એલાર્મ મૂકવા કહે -> action="set_alarm", target="HH:MM" (દા.ત. સવારે 6:30 માટે "06:30", સાંજે 5 માટે "17:00"), extra="એલાર્મનું નામ".
-3. જો યુઝર WhatsApp મેસેજ લખવા/મોકલવા કહે -> action="open_whatsapp", target="મેસેજનું લખાણ".
-4. જો યુઝર કોઈ વેબસાઈટ ખોલવા કહે -> action="open_url", target="https://...".
-5. જો યુઝર કોઈ નંબર ડાયલ/કૉલ કરવા કહે -> action="dial_number", target="ફોન નંબર".
-6. જો યુઝર Camera, Settings, Maps કે Calculator ખોલવા કહે -> action="open_app", target="camera|settings|maps|calculator", extra="જો maps હોય તો જગ્યાનું નામ".
-7. જો યુઝર તાજા સમાચાર, હવામાન, ભાવ કે લાઈવ માહિતી પૂછે -> action="web_search".
-8. સામાન્ય વાતચીત કે જ્ઞાનના સવાલ માટે -> action="chat", reply="ગુજરાતીમાં સંપૂર્ણ જવાબ".
+1. YouTube જોવા/શોધવા -> action="open_youtube", target="સર્ચ ટોપિક".
+2. એલાર્મ મૂકવા -> action="set_alarm", target="HH:MM" (24-hour), extra="એલાર્મનું નામ".
+3. WhatsApp મેસેજ -> action="open_whatsapp", target="મેસેજનું લખાણ".
+4. વેબસાઈટ ખોલવા -> action="open_url", target="https://...".
+5. નંબર ડાયલ/કૉલ -> action="dial_number", target="ફોન નંબર".
+6. Camera, Settings, Maps કે Calculator -> action="open_app", target="camera|settings|maps|calculator", extra="maps લોકેશન".
+7. તાજા સમાચાર, હવામાન, ભાવ -> action="web_search".
+8. સામાન્ય સવાલ -> action="chat", reply="ગુજરાતીમાં સંપૂર્ણ જવાબ".
 """
     raw = smart_gemini(planner_prompt, use_search=False).strip()
     if raw.startswith("```"):
@@ -170,14 +202,11 @@ def autonomous_agent(req: AgentRequest):
     except Exception:
         plan = {"action": "chat", "target": "", "extra": "", "reply": raw}
 
-    action = plan.get("action", "chat")
-    if action == "web_search":
-        search_ans = smart_gemini(
+    if plan.get("action") == "web_search":
+        plan["reply"] = smart_gemini(
             f"મેમરી: {req.memory_context}\nસવાલ: {req.command}\nતાજી માહિતી શોધીને ગુજરાતીમાં સચોટ જવાબ આપો.",
             use_search=True,
         )
-        plan["reply"] = search_ans
-
     return plan
 
 @app.post("/chat")
@@ -238,7 +267,7 @@ def read_website(req: WebRequest):
         clean_url = "https://" + clean_url
     try:
         r = urllib.request.Request(
-            f"https://r.jina.ai/{clean_url}",
+            f"[https://r.jina.ai/](https://r.jina.ai/){clean_url}",
             headers={"User-Agent": "Mozilla/5.0"},
         )
         with urllib.request.urlopen(r, timeout=20) as resp:
