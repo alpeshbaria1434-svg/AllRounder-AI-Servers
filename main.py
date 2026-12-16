@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="All-Rounder AI Backend Server", version="3.0")
+app = FastAPI(title="All-Rounder AI Backend Server", version="4.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -43,6 +43,10 @@ class ChatRequest(BaseModel):
     memory_context: str = ""
     use_search: bool = False
     personality: str = "સામાન્ય મિત્ર"
+
+class AgentRequest(BaseModel):
+    command: str
+    memory_context: str = ""
 
 class CouncilRequest(BaseModel):
     question: str
@@ -127,11 +131,54 @@ def call_github_gpt(prompt: str) -> str:
 @app.get("/")
 def home():
     return {
-        "status": "All-Rounder AI Server v3.0 is Live!",
+        "status": "All-Rounder AI Server v4.0 (Agent Ready) is Live!",
         "gemini_ready": bool(GEMINI_API_KEY),
         "openrouter_ready": bool(OPENROUTER_API_KEY),
         "github_gpt_ready": bool(GITHUB_TOKEN),
     }
+
+@app.post("/agent")
+def autonomous_agent(req: AgentRequest):
+    planner_prompt = f"""તમે All-Rounder AI ના Autonomous Phone Agent છો.
+યુઝરની મેમરી: {req.memory_context}
+યુઝરનો આદેશ: "{req.command}"
+
+તમારે નક્કી કરવાનું છે કે યુઝર ફોનમાં કયું કામ કરાવવા માંગે છે અને ફક્ત નીચેના JSON ફોર્મેટમાં જ જવાબ આપવાનો છે (કોઈ વધારાનું લખાણ નહીં):
+{{
+  "action": "open_youtube | set_alarm | open_whatsapp | open_url | dial_number | open_app | web_search | chat",
+  "target": "જરૂરી ડેટા (જેમ કે YouTube સર્ચ શબ્દ, એલાર્મનો સમય HH:MM 24-hour ફોર્મેટમાં, WhatsApp મેસેજ, URL, ફોન નંબર, અથવા એપનું નામ: camera/settings/maps/calculator)",
+  "extra": "વધારાની માહિતી (જેમ કે એલાર્મનું નામ અથવા Maps લોકેશન)",
+  "reply": "ગુજરાતીમાં યુઝરને આપવાનો ટૂંકો જવાબ"
+}}
+
+નિયમો:
+1. જો યુઝર YouTube પર કંઈ જોવા/શોધવા કહે -> action="open_youtube", target="સર્ચ ટોપિક".
+2. જો યુઝર એલાર્મ મૂકવા કહે -> action="set_alarm", target="HH:MM" (દા.ત. સવારે 6:30 માટે "06:30", સાંજે 5 માટે "17:00"), extra="એલાર્મનું નામ".
+3. જો યુઝર WhatsApp મેસેજ લખવા/મોકલવા કહે -> action="open_whatsapp", target="મેસેજનું લખાણ".
+4. જો યુઝર કોઈ વેબસાઈટ ખોલવા કહે -> action="open_url", target="https://...".
+5. જો યુઝર કોઈ નંબર ડાયલ/કૉલ કરવા કહે -> action="dial_number", target="ફોન નંબર".
+6. જો યુઝર Camera, Settings, Maps કે Calculator ખોલવા કહે -> action="open_app", target="camera|settings|maps|calculator", extra="જો maps હોય તો જગ્યાનું નામ".
+7. જો યુઝર તાજા સમાચાર, હવામાન, ભાવ કે લાઈવ માહિતી પૂછે -> action="web_search".
+8. સામાન્ય વાતચીત કે જ્ઞાનના સવાલ માટે -> action="chat", reply="ગુજરાતીમાં સંપૂર્ણ જવાબ".
+"""
+    raw = smart_gemini(planner_prompt, use_search=False).strip()
+    if raw.startswith("```"):
+        raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+
+    try:
+        plan = json.loads(raw)
+    except Exception:
+        plan = {"action": "chat", "target": "", "extra": "", "reply": raw}
+
+    action = plan.get("action", "chat")
+    if action == "web_search":
+        search_ans = smart_gemini(
+            f"મેમરી: {req.memory_context}\nસવાલ: {req.command}\nતાજી માહિતી શોધીને ગુજરાતીમાં સચોટ જવાબ આપો.",
+            use_search=True,
+        )
+        plan["reply"] = search_ans
+
+    return plan
 
 @app.post("/chat")
 def personal_chat(req: ChatRequest):
