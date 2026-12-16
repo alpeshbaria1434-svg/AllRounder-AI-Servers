@@ -1,6 +1,7 @@
 import os
 import time
 import json
+import base64
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, HTTPException
@@ -9,7 +10,7 @@ from pydantic import BaseModel
 from google import genai
 from google.genai import types
 
-app = FastAPI(title="All-Rounder AI Backend Server", version="2.0")
+app = FastAPI(title="All-Rounder AI Backend Server", version="3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -51,7 +52,13 @@ class WebRequest(BaseModel):
     url: str
     instruction: str = "ગુજરાતીમાં મુદ્દાસર સારાંશ આપો"
 
-def smart_gemini(prompt: str, use_search: bool = False) -> str:
+class FileRequest(BaseModel):
+    file_base64: str
+    mime_type: str
+    prompt: str = "આ ફાઈલ/ફોટો સમજાવો"
+    memory_context: str = ""
+
+def smart_gemini(contents, use_search: bool = False) -> str:
     if not client:
         raise HTTPException(status_code=500, detail="GEMINI_API_KEY સેટ નથી.")
     last_error = ""
@@ -60,9 +67,9 @@ def smart_gemini(prompt: str, use_search: bool = False) -> str:
             try:
                 if use_search:
                     cfg = types.GenerateContentConfig(tools=[{"google_search": {}}])
-                    resp = client.models.generate_content(model=m, contents=prompt, config=cfg)
+                    resp = client.models.generate_content(model=m, contents=contents, config=cfg)
                 else:
-                    resp = client.models.generate_content(model=m, contents=prompt)
+                    resp = client.models.generate_content(model=m, contents=contents)
                 if resp.text:
                     return resp.text
             except Exception as e:
@@ -120,7 +127,7 @@ def call_github_gpt(prompt: str) -> str:
 @app.get("/")
 def home():
     return {
-        "status": "All-Rounder AI Server v2.0 is Live!",
+        "status": "All-Rounder AI Server v3.0 is Live!",
         "gemini_ready": bool(GEMINI_API_KEY),
         "openrouter_ready": bool(OPENROUTER_API_KEY),
         "github_gpt_ready": bool(GITHUB_TOKEN),
@@ -136,6 +143,21 @@ def personal_chat(req: ChatRequest):
     )
     reply = smart_gemini(full_prompt, use_search=req.use_search)
     return {"reply": reply, "search_used": req.use_search}
+
+@app.post("/analyze-file")
+def analyze_file(req: FileRequest):
+    try:
+        file_bytes = base64.b64decode(req.file_base64)
+        file_part = types.Part.from_bytes(data=file_bytes, mime_type=req.mime_type)
+        full_prompt = (
+            f"યુઝરની મેમરી: {req.memory_context}\n"
+            f"આ અપલોડ કરેલ ફોટો/PDF ને ધ્યાનથી તપાસીને ગુજરાતીમાં જવાબ આપો.\n"
+            f"યુઝરનો સવાલ: {req.prompt}"
+        )
+        reply = smart_gemini([file_part, full_prompt], use_search=False)
+        return {"reply": reply}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"ફાઈલ વાંચવામાં ભૂલ: {str(e)[:120]}")
 
 @app.post("/council")
 def ai_council(req: CouncilRequest):
