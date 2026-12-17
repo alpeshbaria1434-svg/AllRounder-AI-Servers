@@ -11,6 +11,9 @@ from google import genai
 from google.genai import types
 
 app = FastAPI(title="All-Rounder AI Backend Server", version="5.0")
+from aura.routes import router as aura_router
+app.include_router(aura_router)
+
 
 app.add_middleware(
     CORSMiddleware,
