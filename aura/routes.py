@@ -1,9 +1,11 @@
 from fastapi import APIRouter
 from pydantic import BaseModel
 from aura.master_brain import AuraMasterBrain
+from aura.agents.council import EightAgentCouncil
 
 router = APIRouter(prefix="/aura", tags=["AURA Brain"])
 aura_brain = AuraMasterBrain()
+council_team = EightAgentCouncil(aura_brain.router, aura_brain.app_rules)
 
 
 class PlanRequest(BaseModel):
@@ -26,9 +28,13 @@ class ResearchRequest(BaseModel):
     topic: str
 
 
+class CouncilTaskRequest(BaseModel):
+    task: str
+
+
 @router.get("/health")
 def aura_health():
-    """AURA ની લાઈવ સ્થિતિ, નિયમો અને સેફ્ટી લોગ્સ તપાસો."""
+    """AURA ની લાઈવ સ્થિતિ, નિયમો, Supabase અને સેફ્ટી લોગ્સ તપાસો."""
     return aura_brain.get_health_status()
 
 
@@ -54,3 +60,17 @@ def aura_heal(req: HealRequest):
 def aura_research(req: ResearchRequest):
     """AI Research & Discovery Engine ચલાવે છે."""
     return aura_brain.research(req.topic)
+
+
+@router.get("/memory")
+def aura_memory_logs(limit: int = 10):
+    """Supabase માંથી AURA ની તાજેતરની મેમરી બતાવે છે."""
+    return {"logs": aura_brain.memory.get_recent(limit)}
+
+
+@router.post("/council")
+def aura_eight_agent_council(req: CouncilTaskRequest):
+    """8-Agent Expert Council ચલાવે છે અને નિર્ણય Supabase માં સેવ કરે છે."""
+    result = council_team.deliberate(req.task)
+    aura_brain.memory.save("council", req.task, result.get("final_verdict", ""), result.get("judge_model", ""))
+    return result
