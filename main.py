@@ -282,3 +282,13 @@ def read_website(req: WebRequest):
         f"વેબસાઈટ ({clean_url}) નો ડેટા:\n{text}\n\nકામ: {req.instruction}"
     )
     return {"url": clean_url, "summary": summary}
+from aura.dev_agent import run_dev_command
+
+class DevCommandRequest(BaseModel):
+    command: str
+    repo: str = "AllRounder-AI-Android"
+    file_path: str = ""
+
+@app.post("/aura/dev-agent")
+def aura_dev_agent(req: DevCommandRequest):
+    return run_dev_command(req.command, req.repo, req.file_path)
