@@ -3,13 +3,14 @@ from typing import Dict, Any
 from aura.model_router import SmartModelRouter
 from aura.safety.controller import SafetyUpgradeController
 from aura.engines.core_engines import CoreEngines
+from aura.memory.supabase_memory import AuraMemory
 
 
 class AuraMasterBrain:
     """
     AURA Master Orchestrator:
-    બધા એન્જિન્સ (Router, Core Engines, Safety Controller) ને એક સાથે જોડીને
-    7-Step Workflow મુજબ સુરક્ષિત રીતે કામ ચલાવે છે.
+    બધા એન્જિન્સ (Router, Core Engines, Safety Controller, Supabase Memory) ને
+    એક સાથે જોડીને સુરક્ષિત રીતે કામ ચલાવે છે.
     """
 
     def __init__(self):
@@ -17,6 +18,7 @@ class AuraMasterBrain:
         self.router = SmartModelRouter()
         self.safety = SafetyUpgradeController()
         self.engines = CoreEngines(self.router, self.app_rules)
+        self.memory = AuraMemory()
 
     def _load_rules(self) -> str:
         try:
@@ -37,6 +39,9 @@ class AuraMasterBrain:
             context = f"File: {file_path} | AST Summary: {ast_info}"
 
         simulation = self.engines.simulate_possibilities(command, context)
+        if simulation.get("status") == "ok":
+            self.memory.save("plan", command, simulation.get("response", ""), simulation.get("model", ""))
+
         return {
             "status": "ok",
             "file_analyzed": file_path,
@@ -46,12 +51,10 @@ class AuraMasterBrain:
 
     def propose_safe_upgrade(self, file_path: str, new_code: str, goal: str) -> Dict[str, Any]:
         """Step 4-6: Independent Critic + Safety Gate પાસ કરીને GitHub Pull Request (PR) બનાવે છે."""
-        # 1. Pre-Flight Safety Gate (Syntax + Security)
         gate = self.safety.verify_before_upgrade(file_path, new_code)
         if not gate["approved"]:
             return {"status": "blocked_by_safety", "details": gate}
 
-        # 2. Independent Verification (Critic Agent)
         critic = self.engines.verify_independently(new_code, goal)
         critic_text = critic.get("response", "")
         if "VERDICT: REJECT" in critic_text.upper():
@@ -60,7 +63,6 @@ class AuraMasterBrain:
                 "critic_report": critic_text,
             }
 
-        # 3. Create GitHub Pull Request (ક્યારેય સીધું main પર push નહીં)
         pr_body = (
             f"### Goal\n{goal}\n\n"
             f"### Independent Critic Report\n{critic_text[:1500]}"
@@ -71,6 +73,7 @@ class AuraMasterBrain:
             pr_title=goal[:70],
             pr_body=pr_body,
         )
+        self.memory.save("pr", goal, str(pr_result), critic.get("model", ""))
         return {
             "status": pr_result.get("status"),
             "pr_details": pr_result,
@@ -83,17 +86,24 @@ class AuraMasterBrain:
         if os.path.exists(file_path):
             with open(file_path, "r", encoding="utf-8") as f:
                 code = f.read()
-        return self.engines.self_heal(error_log, code)
+        result = self.engines.self_heal(error_log, code)
+        if result.get("status") == "ok":
+            self.memory.save("heal", error_log[:100], result.get("response", ""), result.get("model", ""))
+        return result
 
     def research(self, topic: str) -> Dict[str, Any]:
         """AI Research Engine ચલાવે છે."""
-        return self.engines.research_topic(topic)
+        result = self.engines.research_topic(topic)
+        if result.get("status") == "ok":
+            self.memory.save("research", topic, result.get("response", ""), result.get("model", ""))
+        return result
 
     def get_health_status(self) -> Dict[str, Any]:
-        """AURA ની લાઈવ હેલ્થ અને ઓડિટ લોગ બતાવે છે."""
+        """AURA ની લાઈવ હેલ્થ, મેમરી સ્ટેટસ અને ઓડિટ લોગ બતાવે છે."""
         return {
             "aura_status": "online",
             "rules_loaded": len(self.app_rules) > 0,
+            "supabase_configured": bool(self.memory.url and self.memory.key),
             "recent_model_calls": self.router.usage_log[-10:],
             "recent_safety_logs": self.safety.audit_log[-10:],
         }
