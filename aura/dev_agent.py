@@ -13,6 +13,12 @@ ALLOWED_REPOS = [
     "AllRounder-AI",
 ]
 
+FALLBACK_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+]
+
 HEADERS = {
     "Authorization": f"token {GITHUB_TOKEN}",
     "Accept": "application/vnd.github.v3+json",
@@ -20,7 +26,7 @@ HEADERS = {
 
 
 def get_file(repo: str, path: str):
-    url = f"[https://api.github.com/repos/](https://api.github.com/repos/){GITHUB_OWNER}/{repo}/contents/{path}"
+    url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
     r = requests.get(url, headers=HEADERS, timeout=20)
     if r.status_code == 200:
         data = r.json()
@@ -30,7 +36,7 @@ def get_file(repo: str, path: str):
 
 
 def write_file(repo: str, path: str, content: str, message: str = "Auto-update by Dev Agent"):
-    url = f"[https://api.github.com/repos/](https://api.github.com/repos/){GITHUB_OWNER}/{repo}/contents/{path}"
+    url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
     existing = get_file(repo, path)
     payload = {
         "message": message,
@@ -43,7 +49,7 @@ def write_file(repo: str, path: str, content: str, message: str = "Auto-update b
 
 
 def delete_file(repo: str, path: str, message: str = "Auto-delete by Dev Agent"):
-    url = f"[https://api.github.com/repos/](https://api.github.com/repos/){GITHUB_OWNER}/{repo}/contents/{path}"
+    url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
     existing = get_file(repo, path)
     if not existing["exists"]:
         return False, {"error": "File not found"}
@@ -53,69 +59,78 @@ def delete_file(repo: str, path: str, message: str = "Auto-delete by Dev Agent")
 
 
 def ask_gemini_json(prompt: str):
-    url = f"[https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=](https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=){GEMINI_API_KEY}"
-    body = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json"},
-    }
-    r = requests.post(url, json=body, timeout=45)
-    r.raise_for_status()
-    text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    last_err = ""
+    for model in FALLBACK_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+        body = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json"},
+        }
+        r = requests.post(url, json=body, timeout=45)
+        if r.status_code == 200:
+            text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            if text.startswith("```"):
+                text = text.strip("`").replace("json", "", 1).strip()
+            return json.loads(text)
+        last_err = f"{model}: {r.status_code} - {r.text[:200]}"
+    raise Exception(f"All Gemini models failed. Last error: {last_err}")
 
 
 def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path: str = ""):
-    if repo not in ALLOWED_REPOS:
-        return {"status": "error", "message": f"Invalid repo. Choose from: {ALLOWED_REPOS}"}
-    if not GITHUB_TOKEN or not GEMINI_API_KEY:
-        return {"status": "error", "message": "GITHUB_TOKEN or GEMINI_API_KEY missing in Render."}
+    try:
+        if repo not in ALLOWED_REPOS:
+            return {"status": "error", "message": f"Invalid repo. Choose from: {ALLOWED_REPOS}"}
+        if not GITHUB_TOKEN or not GEMINI_API_KEY:
+            return {"status": "error", "message": "GITHUB_TOKEN or GEMINI_API_KEY missing in Render."}
 
-    current_code = ""
-    if file_path:
-        file_data = get_file(repo, file_path)
-        current_code = file_data["content"]
+        current_code = ""
+        if file_path:
+            file_data = get_file(repo, file_path)
+            current_code = file_data["content"]
 
-    prompt = (
-        f"You are an Autonomous Developer Agent for GitHub repo '{repo}'.\n"
-        f"User Command: {command}\n"
-        f"Target File Path (if given): {file_path}\n\n"
-        f"Current File Content:\n---\n{current_code}\n---\n\n"
-        "Decide the exact action and return ONLY valid JSON:\n"
-        '{"action": "write" or "delete" or "read", '
-        '"path": "exact/file/path", '
-        '"commit_message": "short commit message", '
-        '"new_content": "full updated file content if action is write, else empty string", '
-        '"summary": "short explanation in Gujarati of what you did"}'
-    )
+        prompt = (
+            f"You are an Autonomous Developer Agent for GitHub repo '{repo}'.\n"
+            f"User Command: {command}\n"
+            f"Target File Path (if given): {file_path}\n\n"
+            f"Current File Content:\n---\n{current_code}\n---\n\n"
+            "Decide the exact action and return ONLY valid JSON:\n"
+            '{"action": "write" or "delete" or "read", '
+            '"path": "exact/file/path", '
+            '"commit_message": "short commit message", '
+            '"new_content": "full updated file content if action is write, else empty string", '
+            '"summary": "short explanation in Gujarati of what you did"}'
+        )
 
-    plan = ask_gemini_json(prompt)
-    action = plan.get("action")
-    target_path = plan.get("path") or file_path
-    msg = plan.get("commit_message", "Dev Agent update")
+        plan = ask_gemini_json(prompt)
+        action = plan.get("action")
+        target_path = plan.get("path") or file_path
+        msg = plan.get("commit_message", "Dev Agent update")
 
-    if action == "write":
-        ok, res = write_file(repo, target_path, plan.get("new_content", ""), msg)
-        return {
-            "status": "success" if ok else "error",
-            "action": "write",
-            "path": target_path,
-            "summary": plan.get("summary"),
-            "github": res.get("commit", {}).get("html_url", res),
-        }
-    elif action == "delete":
-        ok, res = delete_file(repo, target_path, msg)
-        return {
-            "status": "success" if ok else "error",
-            "action": "delete",
-            "path": target_path,
-            "summary": plan.get("summary"),
-        }
-    else:
-        data = get_file(repo, target_path)
-        return {
-            "status": "success" if data["exists"] else "error",
-            "action": "read",
-            "path": target_path,
-            "summary": plan.get("summary"),
-            "content_preview": data["content"][:500],
-        }
+        if action == "write":
+            ok, res = write_file(repo, target_path, plan.get("new_content", ""), msg)
+            return {
+                "status": "success" if ok else "error",
+                "action": "write",
+                "path": target_path,
+                "summary": plan.get("summary"),
+                "github": res.get("commit", {}).get("html_url", res),
+            }
+        elif action == "delete":
+            ok, res = delete_file(repo, target_path, msg)
+            return {
+                "status": "success" if ok else "error",
+                "action": "delete",
+                "path": target_path,
+                "summary": plan.get("summary"),
+            }
+        else:
+            data = get_file(repo, target_path)
+            return {
+                "status": "success" if data["exists"] else "error",
+                "action": "read",
+                "path": target_path,
+                "summary": plan.get("summary"),
+                "content_preview": data["content"][:500],
+            }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
