@@ -2,6 +2,7 @@ import os
 import ast
 import json
 import base64
+import importlib.util
 import requests
 
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
@@ -89,20 +90,46 @@ def ask_gemini_json(prompt: str):
     raise Exception(f"All Gemini models failed. Last error: {last_err}")
 
 
+def hard_validate_python(path: str, content: str):
+    """Render પર અપલોડ કરતા પહેલા કડક ચેકિંગ — એરર હોય તો અપલોડ રોકી દેશે."""
+    try:
+        tree = ast.parse(content)
+    except SyntaxError as e:
+        return False, f"SyntaxError at line {e.lineno}: {e.msg}"
+
+    if path == "main.py" and "FastAPI" not in content:
+        return False, "main.py માં FastAPI missing છે — અપલોડ રોકવામાં આવ્યું."
+
+    missing_libs = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                mod = alias.name.split(".")[0]
+                if mod not in ("aura",) and importlib.util.find_spec(mod) is None:
+                    missing_libs.append(mod)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            mod = node.module.split(".")[0]
+            if mod not in ("aura",) and importlib.util.find_spec(mod) is None:
+                missing_libs.append(mod)
+
+    if missing_libs:
+        return False, f"આ લાઇબ્રેરી Render પર ઇન્સ્ટોલ નથી: {', '.join(set(missing_libs))}"
+
+    return True, "Python validation passed."
+
+
 def verify_and_fix_code(path: str, content: str, original_content: str):
-    syntax_err = ""
+    py_err = ""
     if path.endswith(".py"):
-        try:
-            ast.parse(content)
-        except SyntaxError as e:
-            syntax_err = f"Python SyntaxError at line {e.lineno}: {e.msg}"
+        ok, msg = hard_validate_python(path, content)
+        if not ok:
+            py_err = msg
 
     review_prompt = (
         f"You are a strict senior code reviewer. Check this updated code for '{path}'.\n"
-        f"Detected Syntax Error (if any): {syntax_err}\n\n"
+        f"Detected Error (if any): {py_err}\n\n"
         f"Updated Code:\n---\n{content}\n---\n\n"
-        "Check for missing imports, uninitialized Kotlin properties, syntax/bracket errors, "
-        "typos in Android/Python APIs, or accidentally deleted logic.\n"
+        "Fix any syntax errors, missing imports, uninstalled Python libraries, or broken logic.\n"
         "Return ONLY valid JSON:\n"
         '{"has_error": true or false, "fixed_content": "full corrected code if has_error is true, else empty string", '
         '"review_note": "short note in Gujarati"}'
@@ -110,25 +137,35 @@ def verify_and_fix_code(path: str, content: str, original_content: str):
     try:
         review = ask_gemini_json(review_prompt)
         if review.get("has_error") and review.get("fixed_content"):
-            return review["fixed_content"], review.get("review_note", "કોડ ઓટો-ફિક્સ કરવામાં આવ્યો.")
-        return content, review.get("review_note", "કોઈ એરર નથી મળી.")
+            content = review["fixed_content"]
+            note = review.get("review_note", "કોડ ઓટો-ફિક્સ કરવામાં આવ્યો.")
+        else:
+            note = review.get("review_note", "કોઈ એરર નથી મળી.")
     except Exception:
-        return content, "Reviewer skipped."
+        note = "Reviewer skipped."
+
+    # અપલોડ કરતા પહેલા છેલ્લું કડક ચેક (Hard Lock)
+    if path.endswith(".py"):
+        ok, final_msg = hard_validate_python(path, content)
+        if not ok:
+            return None, f"❌ અપલોડ રોકવામાં આવ્યું (Render સુરક્ષિત છે): {final_msg}"
+
+    return content, note
 
 
 def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path: str = ""):
     try:
-        cmd_lower = command.lower()
         if not file_path:
+            cmd_lower = command.lower()
             if "dev_agent" in cmd_lower:
+                repo = "AllRounder-AI-Servers"
                 file_path = "aura/dev_agent.py"
+            elif any(k in cmd_lower for k in ("main.py", "server", "dynamic", "central mind")):
                 repo = "AllRounder-AI-Servers"
-            elif any(k in cmd_lower for k in ["main.py", "server", "dynamic"]):
                 file_path = "main.py"
-                repo = "AllRounder-AI-Servers"
-            elif any(k in cmd_lower for k in ["mainactivity", "app", "android", "ui"]):
-                file_path = "app/src/main/java/com/alpesh/allrounderai/MainActivity.kt"
+            elif any(k in cmd_lower for k in ("mainactivity", "android", "app", "ui", "chat")):
                 repo = "AllRounder-AI-Android"
+                file_path = "app/src/main/java/com/alpesh/allrounderai/MainActivity.kt"
 
         if repo not in ALLOWED_REPOS:
             return {"status": "error", "message": f"Invalid repo. Choose from: {ALLOWED_REPOS}"}
@@ -158,15 +195,18 @@ def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path
         target_path = plan.get("path") or file_path
         msg = plan.get("commit_message", "Dev Agent update")
 
-        if not current_code and target_path:
-            file_data = get_file(repo, target_path)
-            current_code = file_data["content"]
-
         if action == "write":
             new_code = plan.get("new_content", "")
             review_note = ""
             if target_path.endswith((".py", ".kt", ".java")):
                 new_code, review_note = verify_and_fix_code(target_path, new_code, current_code)
+                if new_code is None:
+                    return {
+                        "status": "blocked",
+                        "action": "write",
+                        "path": target_path,
+                        "summary": review_note,
+                    }
             ok, res = write_file(repo, target_path, new_code, msg)
             return {
                 "status": "success" if ok else "error",
