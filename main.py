@@ -1,5 +1,6 @@
 import os
 import json
+import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from aura.dev_agent import get_file, write_file
@@ -11,12 +12,14 @@ CENTRAL_MIND_PATH = "central_mind.json"
 CENTRAL_MIND_REPO = "AllRounder-AI-Servers"
 
 FALLBACK_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
     "gemini-1.5-flash",
     "gemini-1.5-pro",
     "gemini-pro"
 ]
 
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
 
@@ -43,7 +46,7 @@ def call_gemini(prompt: str, system_instruction: str = ""):
 def load_central_mind():
     try:
         res = get_file(CENTRAL_MIND_REPO, CENTRAL_MIND_PATH)
-        if res["exists"] and res["content"]:
+        if res and res.get("exists") and res.get("content"):
             return json.loads(res["content"])
     except Exception:
         pass
