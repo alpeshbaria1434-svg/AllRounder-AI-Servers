@@ -270,7 +270,7 @@ def read_website(req: WebRequest):
         clean_url = "https://" + clean_url
     try:
         r = urllib.request.Request(
-            f"[https://r.jina.ai/](https://r.jina.ai/){clean_url}",
+            f"https://r.jina.ai/{clean_url}",
             headers={"User-Agent": "Mozilla/5.0"},
         )
         with urllib.request.urlopen(r, timeout=20) as resp:
@@ -292,3 +292,30 @@ class DevCommandRequest(BaseModel):
 @app.post("/aura/dev-agent")
 def aura_dev_agent(req: DevCommandRequest):
     return run_dev_command(req.command, req.repo, req.file_path)
+
+@app.get("/aura/dynamic-modes")
+def get_dynamic_modes():
+    return {
+        "modes": [
+            {"name": "⚡ Quick AI Coder", "id": "quick_coder"},
+            {"name": "🧠 Deep Thinker", "id": "deep_thinker"}
+        ]
+    }
+
+class DynamicRunRequest(BaseModel):
+    mode: str
+    message: str
+
+@app.post("/aura/dynamic-run")
+def dynamic_run(req: DynamicRunRequest):
+    system_instruction = ""
+    if req.mode == "quick_coder":
+        system_instruction = "You are a fast, concise AI Coder. Provide direct, working code snippets and brief explanations."
+    elif req.mode == "deep_thinker":
+        system_instruction = "You are a deep thinking, analytical AI. Provide thorough, well-reasoned, and detailed responses."
+    else:
+        system_instruction = "You are a helpful assistant."
+    
+    contents = [types.Content(role="user", parts=[types.Part.from_text(text=f"System Instruction: {system_instruction}\n\nUser Message: {req.message}")])]
+    response_text = smart_gemini(contents, use_search=False)
+    return {"reply": response_text}
