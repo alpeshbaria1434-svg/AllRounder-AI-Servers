@@ -3,11 +3,42 @@ import json
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from aura.dev_agent import get_file, write_file
+import google.generativeai as genai
 
 app = FastAPI()
 
 CENTRAL_MIND_PATH = "central_mind.json"
 CENTRAL_MIND_REPO = "AllRounder-AI-Servers"
+
+FALLBACK_MODELS = [
+    "gemini-1.5-flash",
+    "gemini-1.5-pro",
+    "gemini-pro"
+]
+
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+if GEMINI_API_KEY:
+    genai.configure(api_key=GEMINI_API_KEY)
+
+def call_gemini(prompt: str, system_instruction: str = ""):
+    if not GEMINI_API_KEY:
+        return f"Gemini API key not configured. Received: {prompt}"
+    
+    last_error = None
+    for model_name in FALLBACK_MODELS:
+        try:
+            model = genai.GenerativeModel(
+                model_name=model_name,
+                system_instruction=system_instruction if system_instruction else None
+            )
+            response = model.generate_content(prompt)
+            if response and response.text:
+                return response.text
+        except Exception as e:
+            last_error = e
+            continue
+            
+    return f"Error calling Gemini AI: {str(last_error)}"
 
 def load_central_mind():
     try:
@@ -34,13 +65,19 @@ async def dynamic_run(request: Request):
     old_memory = mind.get("memory", "")
     
     system_instruction = f"Permanent Central Mind / Old Memory: {old_memory}"
-    response_text = f"Processed with memory. Response for: {user_message}"
+    ai_text = call_gemini(user_message, system_instruction)
     
     if user_message:
-        new_memory = f"{old_memory}\n- {user_message}".strip()
+        new_memory = f"{old_memory}\n- User: {user_message}\n- AI: {ai_text}".strip()
         save_central_mind({"memory": new_memory})
         
-    return {"status": "success", "response": response_text, "memory_loaded": old_memory}
+    return {
+        "reply": ai_text,
+        "response": ai_text,
+        "answer": ai_text,
+        "status": "success",
+        "memory_loaded": old_memory
+    }
 
 @app.post("/chat")
 async def chat_api(request: Request):
@@ -52,13 +89,20 @@ async def chat_api(request: Request):
     old_memory = mind.get("memory", "")
     
     system_instruction = f"Permanent Central Mind / Old Memory: {old_memory} | ChatId: {chat_id}"
-    response_text = f"Chat response with memory for: {user_message} (Chat: {chat_id})"
+    ai_text = call_gemini(user_message, system_instruction)
     
     if user_message:
-        new_memory = f"{old_memory}\n- {user_message}".strip()
+        new_memory = f"{old_memory}\n- User ({chat_id}): {user_message}\n- AI: {ai_text}".strip()
         save_central_mind({"memory": new_memory})
         
-    return {"status": "success", "response": response_text, "memory_loaded": old_memory, "chatId": chat_id}
+    return {
+        "reply": ai_text,
+        "response": ai_text,
+        "answer": ai_text,
+        "status": "success",
+        "memory_loaded": old_memory,
+        "chatId": chat_id
+    }
 
 @app.post("/aura/dev-agent")
 async def dev_agent_endpoint(payload: dict):
