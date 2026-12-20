@@ -12,12 +12,12 @@ ALLOWED_REPOS = [
     "AllRounder-AI-Android",
     "AllRounder-AI",
 ]
-
 FALLBACK_MODELS = [
-    "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
+    "gemini-3.8-flash",
 ]
+
 
 
 HEADERS = {
@@ -57,24 +57,26 @@ def delete_file(repo: str, path: str, message: str = "Auto-delete by Dev Agent")
     payload = {"message": message, "sha": existing["sha"]}
     r = requests.delete(url, headers=HEADERS, json=payload, timeout=20)
     return r.status_code == 200, r.json()
-
-
 def ask_gemini_json(prompt: str):
     last_err = ""
     for model in FALLBACK_MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
-        body = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"},
-        }
-        r = requests.post(url, json=body, timeout=45)
-        if r.status_code == 200:
-            text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-            if text.startswith("```"):
-                text = text.strip("`").replace("json", "", 1).strip()
-            return json.loads(text)
-        last_err = f"{model}: {r.status_code} - {r.text[:200]}"
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
+            body = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json"},
+            }
+            r = requests.post(url, json=body, timeout=60)
+            if r.status_code == 200:
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if text.startswith("```"):
+                    text = text.strip("`").replace("json", "", 1).strip()
+                return json.loads(text)
+            last_err = f"{model}: {r.status_code} - {r.text[:200]}"
+        except Exception as e:
+            last_err = f"{model}: {str(e)}"
     raise Exception(f"All Gemini models failed. Last error: {last_err}")
+
 
 
 def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path: str = ""):
