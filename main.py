@@ -298,7 +298,8 @@ def get_dynamic_modes():
     return {
         "modes": [
             {"name": "⚡ Quick AI Coder", "id": "quick_coder"},
-            {"name": "🧠 Deep Thinker", "id": "deep_thinker"}
+            {"name": "🧠 Deep Thinker", "id": "deep_thinker"},
+            {"name": "🌟 Gemini Pro", "id": "gemini_pro"}
         ]
     }
 
@@ -317,5 +318,18 @@ def dynamic_run(req: DynamicRunRequest):
         system_instruction = "You are a helpful assistant."
     
     contents = [types.Content(role="user", parts=[types.Part.from_text(text=f"System Instruction: {system_instruction}\n\nUser Message: {req.message}")])]
-    response_text = smart_gemini(contents, use_search=False)
+    
+    if req.mode == "gemini_pro":
+        if not client:
+            raise HTTPException(status_code=500, detail="GEMINI_API_KEY સેટ નથી.")
+        try:
+            resp = client.models.generate_content(model="gemini-2.5-pro", contents=contents)
+            if resp.text:
+                return {"reply": resp.text}
+        except Exception:
+            pass
+        response_text = smart_gemini(contents, use_search=False)
+    else:
+        response_text = smart_gemini(contents, use_search=False)
+        
     return {"reply": response_text}
