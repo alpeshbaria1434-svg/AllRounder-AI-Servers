@@ -26,7 +26,7 @@ def save_central_mind(memory_data):
         pass
 
 @app.post("/dynamic-run")
-acync def dynamic_run(request: Request):
+async def dynamic_run(request: Request):
     data = await request.json()
     user_message = data.get("prompt") or data.get("message") or ""
     
@@ -48,7 +48,7 @@ acync def dynamic_run(request: Request):
     return {"status": "success", "response": response_text, "memory_loaded": old_memory}
 
 @app.post("/chat")
-acync def chat_api(request: Request):
+async def chat_api(request: Request):
     data = await request.json()
     user_message = data.get("message") or ""
     
