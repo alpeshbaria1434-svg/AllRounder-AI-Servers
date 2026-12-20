@@ -109,6 +109,18 @@ def verify_and_fix_code(path: str, content: str, original_content: str):
 
 def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path: str = ""):
     try:
+        cmd_lower = command.lower()
+        if not file_path:
+            if "dev_agent" in cmd_lower:
+                file_path = "aura/dev_agent.py"
+                repo = "AllRounder-AI-Servers"
+            elif any(k in cmd_lower for k in ["main.py", "server", "dynamic"]):
+                file_path = "main.py"
+                repo = "AllRounder-AI-Servers"
+            elif any(k in cmd_lower for k in ["mainactivity", "app", "android", "ui"]):
+                file_path = "app/src/main/java/com/alpesh/allrounderai/MainActivity.kt"
+                repo = "AllRounder-AI-Android"
+
         if repo not in ALLOWED_REPOS:
             return {"status": "error", "message": f"Invalid repo. Choose from: {ALLOWED_REPOS}"}
         if not GITHUB_TOKEN or not GEMINI_API_KEY:
@@ -136,6 +148,10 @@ def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path
         action = plan.get("action")
         target_path = plan.get("path") or file_path
         msg = plan.get("commit_message", "Dev Agent update")
+
+        if not current_code and target_path:
+            file_data = get_file(repo, target_path)
+            current_code = file_data["content"]
 
         if action == "write":
             new_code = plan.get("new_content", "")
