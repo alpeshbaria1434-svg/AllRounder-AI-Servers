@@ -4,7 +4,6 @@ import requests
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from aura.dev_agent import get_file, write_file
-import google.generativeai as genai
 
 app = FastAPI()
 
@@ -20,8 +19,6 @@ FALLBACK_MODELS = [
 ]
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
 
 def call_gemini(prompt: str, system_instruction: str = ""):
     if not GEMINI_API_KEY:
@@ -30,13 +27,35 @@ def call_gemini(prompt: str, system_instruction: str = ""):
     last_error = None
     for model_name in FALLBACK_MODELS:
         try:
-            model = genai.GenerativeModel(
-                model_name=model_name,
-                system_instruction=system_instruction if system_instruction else None
-            )
-            response = model.generate_content(prompt)
-            if response and response.text:
-                return response.text
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
+            headers = {"Content-Type": "application/json"}
+            
+            contents = []
+            if system_instruction:
+                contents.append({
+                    "role": "user",
+                    "parts": [{"text": f"System Instruction: {system_instruction}"}]
+                })
+            
+            contents.append({
+                "role": "user",
+                "parts": [{"text": prompt}]
+            })
+            
+            payload = {
+                "contents": contents
+            }
+            
+            response = requests.post(url, headers=headers, json=payload, timeout=30)
+            if response.status_code == 200:
+                res_data = response.json()
+                candidates = res_data.get("candidates", [])
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    if parts and "text" in parts[0]:
+                        return parts[0]["text"]
+            else:
+                last_error = f"Status {response.status_code}: {response.text}"
         except Exception as e:
             last_error = e
             continue
