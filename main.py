@@ -11,9 +11,9 @@ CENTRAL_MIND_PATH = "central_mind.json"
 CENTRAL_MIND_REPO = "AllRounder-AI-Servers"
 
 FALLBACK_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-1.5-flash",
-    "gemini-1.5-pro"
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash"
 ]
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
