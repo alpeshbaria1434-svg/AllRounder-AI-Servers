@@ -64,3 +64,11 @@ async def chat_api(request: Request):
         save_central_mind({"memory": new_memory})
         
     return {"status": "success", "response": response_text, "memory_loaded": old_memory}
+@app.post("/aura/dev-agent")
+async def dev_agent_endpoint(payload: dict):
+    from aura.dev_agent import run_dev_command
+    return run_dev_command(
+        command=payload.get("command", ""),
+        repo=payload.get("repo", "AllRounder-AI-Android"),
+        file_path=payload.get("file_path", "")
+    )
