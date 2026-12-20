@@ -27,36 +27,45 @@ HEADERS = {
 
 
 def get_file(repo: str, path: str):
-    url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
-    r = requests.get(url, headers=HEADERS, timeout=20)
-    if r.status_code == 200:
-        data = r.json()
-        content = base64.b64decode(data["content"]).decode("utf-8", errors="ignore")
-        return {"exists": True, "sha": data["sha"], "content": content}
+    try:
+        url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
+        r = requests.get(url, headers=HEADERS, timeout=20)
+        if r.status_code == 200:
+            data = r.json()
+            content = base64.b64decode(data["content"]).decode("utf-8", errors="ignore")
+            return {"exists": True, "sha": data["sha"], "content": content}
+    except Exception:
+        pass
     return {"exists": False, "sha": None, "content": ""}
 
 
 def write_file(repo: str, path: str, content: str, message: str = "Auto-update by Dev Agent"):
-    url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
-    existing = get_file(repo, path)
-    payload = {
-        "message": message,
-        "content": base64.b64encode(content.encode("utf-8")).decode("utf-8"),
-    }
-    if existing["exists"]:
-        payload["sha"] = existing["sha"]
-    r = requests.put(url, headers=HEADERS, json=payload, timeout=25)
-    return r.status_code in (200, 201), r.json()
+    try:
+        url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
+        existing = get_file(repo, path)
+        payload = {
+            "message": message,
+            "content": base64.b64encode(content.encode("utf-8")).decode("utf-8"),
+        }
+        if existing["exists"]:
+            payload["sha"] = existing["sha"]
+        r = requests.put(url, headers=HEADERS, json=payload, timeout=25)
+        return r.status_code in (200, 201), r.json()
+    except Exception as e:
+        return False, {"error": str(e)}
 
 
 def delete_file(repo: str, path: str, message: str = "Auto-delete by Dev Agent"):
-    url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
-    existing = get_file(repo, path)
-    if not existing["exists"]:
-        return False, {"error": "File not found"}
-    payload = {"message": message, "sha": existing["sha"]}
-    r = requests.delete(url, headers=HEADERS, json=payload, timeout=20)
-    return r.status_code == 200, r.json()
+    try:
+        url = f"https://api.github.com/repos/{GITHUB_OWNER}/{repo}/contents/{path}"
+        existing = get_file(repo, path)
+        if not existing["exists"]:
+            return False, {"error": "File not found"}
+        payload = {"message": message, "sha": existing["sha"]}
+        r = requests.delete(url, headers=HEADERS, json=payload, timeout=20)
+        return r.status_code == 200, r.json()
+    except Exception as e:
+        return False, {"error": str(e)}
 
 
 def ask_gemini_json(prompt: str):
