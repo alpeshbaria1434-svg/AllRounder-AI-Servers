@@ -1,7 +1,7 @@
 import os
+import ast
 import json
 import base64
-import ast
 import requests
 
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
@@ -13,13 +13,12 @@ ALLOWED_REPOS = [
     "AllRounder-AI-Android",
     "AllRounder-AI",
 ]
+
 FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
     "gemini-2.5-flash",
     "gemini-3.8-flash",
 ]
-
-
 
 HEADERS = {
     "Authorization": f"token {GITHUB_TOKEN}",
@@ -82,40 +81,30 @@ def ask_gemini_json(prompt: str):
 
 
 def verify_and_fix_code(path: str, content: str, original_content: str):
+    syntax_err = ""
     if path.endswith(".py"):
         try:
             ast.parse(content)
         except SyntaxError as e:
-            syntax_prompt = (
-                f"Fix the following Python syntax error:\nError: {e}\n"
-                f"Code:\n---\n{content}\n---\n"
-                f"Return ONLY valid JSON: {{"has_error": true, "fixed_content": "corrected full code", "review_note": "explanation"}}"
-            -----
-            )
-            try:
-                res = ask_gemini_json(syntax_prompt)
-                if res.get("has_error") and res.get("fixed_content"):
-                    content = res["fixed_content"]
-            except Exception:
-                pass
+            syntax_err = f"Python SyntaxError at line {e.lineno}: {e.msg}"
 
     review_prompt = (
-        f"Review the following code update for path '{path}'.\n"
-        f"Original Code:\n---\n{original_content}\n---\n"
-        f"Proposed New Code:\n---\n{content}\n---\n"
-        f"Check strictly for: missing imports, uninitialized Kotlin properties, syntax/bracket errors, typos in Android APIs, or accidentally deleted existing code.\n"
-        f"Return ONLY valid JSON in this exact format:\n"
-        f"{{\"has_error\": bool, \"fixed_content\": "full corrected code if error found else same as proposed", \"review_note\": "explanation of fixes or empty string"}}"
+        f"You are a strict senior code reviewer. Check this updated code for '{path}'.\n"
+        f"Detected Syntax Error (if any): {syntax_err}\n\n"
+        f"Updated Code:\n---\n{content}\n---\n\n"
+        "Check for missing imports, uninitialized Kotlin properties, syntax/bracket errors, "
+        "typos in Android/Python APIs, or accidentally deleted logic.\n"
+        "Return ONLY valid JSON:\n"
+        '{"has_error": true or false, "fixed_content": "full corrected code if has_error is true, else empty string", '
+        '"review_note": "short note in Gujarati"}'
     )
-
     try:
-        review_res = ask_gemini_json(review_prompt)
-        if review_res.get("has_error") and review_res.get("fixed_content"):
-            return review_res["fixed_content"], review_res.get("review_note", "")
+        review = ask_gemini_json(review_prompt)
+        if review.get("has_error") and review.get("fixed_content"):
+            return review["fixed_content"], review.get("review_note", "કોડ ઓટો-ફિક્સ કરવામાં આવ્યો.")
+        return content, review.get("review_note", "કોઈ એરર નથી મળી.")
     except Exception:
-        pass
-
-    return content, ""
+        return content, "Reviewer skipped."
 
 
 def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path: str = ""):
@@ -135,7 +124,7 @@ def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path
             f"User Command: {command}\n"
             f"Target File Path (if given): {file_path}\n\n"
             f"Current File Content:\n---\n{current_code}\n---\n\n"
-            f"Decide the exact action and return ONLY valid JSON:\n"
+            "Decide the exact action and return ONLY valid JSON:\n"
             '{"action": "write" or "delete" or "read", '
             '"path": "exact/file/path", '
             '"commit_message": "short commit message", '
@@ -149,19 +138,19 @@ def run_dev_command(command: str, repo: str = "AllRounder-AI-Android", file_path
         msg = plan.get("commit_message", "Dev Agent update")
 
         if action == "write":
-            raw_new_content = plan.get("new_content", "")
-            fixed_new_content, review_note = verify_and_fix_code(target_path, raw_new_content, current_code)
-            ok, res = write_file(repo, target_path, fixed_new_content, msg)
-            response_data = {
+            new_code = plan.get("new_content", "")
+            review_note = ""
+            if target_path.endswith((".py", ".kt", ".java")):
+                new_code, review_note = verify_and_fix_code(target_path, new_code, current_code)
+            ok, res = write_file(repo, target_path, new_code, msg)
+            return {
                 "status": "success" if ok else "error",
                 "action": "write",
                 "path": target_path,
                 "summary": plan.get("summary"),
+                "review_note": review_note,
                 "github": res.get("commit", {}).get("html_url", res),
             }
-            if review_note:
-                response_data["review_note"] = review_note
-            return response_data
         elif action == "delete":
             ok, res = delete_file(repo, target_path, msg)
             return {
