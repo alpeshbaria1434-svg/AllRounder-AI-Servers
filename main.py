@@ -11,9 +11,9 @@ CENTRAL_MIND_PATH = "central_mind.json"
 CENTRAL_MIND_REPO = "AllRounder-AI-Servers"
 
 FALLBACK_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-2.5-flash"
+    "gemini-2.5-flash",
+    "gemini-1.5-flash",
+    "gemini-1.5-pro"
 ]
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -123,6 +123,58 @@ async def chat_api(request: Request):
         "memory_loaded": old_memory,
         "chatId": chat_id
     }
+
+async def handle_mini_tool_builder(request: Request):
+    data = await request.json()
+    user_prompt = data.get("prompt") or data.get("message") or data.get("query") or ""
+    
+    system_instruction = (
+        "You are an expert full-stack developer. Create a fully working, beautiful, single-file HTML/CSS/JS tool "
+        "based on the user request. Output ONLY valid HTML code containing embedded CSS (<style>) and JavaScript (<script>). "
+        "Do not include markdown code block syntax like ```html or ```, just return the raw HTML string."
+    )
+    
+    html_code = call_gemini(user_prompt, system_instruction)
+    
+    if html_code.startswith("```html"):
+        html_code = html_code[7:]
+    elif html_code.startswith("```"):
+        html_code = html_code[3:]
+    if html_code.endswith("```"):
+        html_code = html_code[:-3]
+    html_code = html_code.strip()
+    
+    return {
+        "status": "success",
+        "html": html_code,
+        "code": html_code,
+        "reply": html_code,
+        "response": html_code
+    }
+
+@app.post("/build-tool")
+async def build_tool_route(request: Request):
+    return await handle_mini_tool_builder(request)
+
+@app.post("/mini-tool")
+async def mini_tool_route(request: Request):
+    return await handle_mini_tool_builder(request)
+
+@app.post("/build-widget")
+async def build_widget_route(request: Request):
+    return await handle_mini_tool_builder(request)
+
+@app.post("/create-tool")
+async def create_tool_route(request: Request):
+    return await handle_mini_tool_builder(request)
+
+@app.post("/aura/mini-tool")
+async def aura_mini_tool_route(request: Request):
+    return await handle_mini_tool_builder(request)
+
+@app.post("/generate-tool")
+async def generate_tool_route(request: Request):
+    return await handle_mini_tool_builder(request)
 
 @app.post("/aura/dev-agent")
 async def dev_agent_endpoint(payload: dict):
