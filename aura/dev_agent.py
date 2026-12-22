@@ -83,7 +83,11 @@ def ask_gemini_json(prompt: str):
                 text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
                 if text.startswith("```"):
                     text = text.strip("`").replace("json", "", 1).strip()
-                return json.loads(text)
+                                parsed = json.loads(text)
+                if isinstance(parsed, list) and len(parsed) > 0:
+                    return parsed[0]
+                return parsed
+                
             last_err = f"{model}: {r.status_code} - {r.text[:200]}"
         except Exception as e:
             last_err = f"{model}: {str(e)}"
