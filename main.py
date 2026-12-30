@@ -1,5 +1,7 @@
 import os
 import json
+import time
+import threading
 import requests
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,19 +26,17 @@ except Exception as e:
 
 CENTRAL_MIND_PATH = "central_mind.json"
 CENTRAL_MIND_REPO = "AllRounder-AI-Servers"
-
-FALLBACK_MODELS = [
-    "gemini-3.8-flash",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite"
-]
-
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+
+# Cache for active models & memory (prevents 404 & timeout)
+_CACHED_MODELS = []
+_MODELS_LAST_FETCH = 0
+_MEMORY_CACHE = None
 
 
 @app.get("/")
 async def root():
-    return {"status": "online", "app": "All-Rounder AI Server"}
+    return {"status": "online", "app": "All-Rounder AI Server", "active_models": get_active_gemini_models()[:3]}
 
 
 @app.get("/health")
@@ -44,12 +44,54 @@ async def health_check():
     return {"status": "ok"}
 
 
+def get_active_gemini_models():
+    """Auto-discovers currently working Gemini models from Google API so 404 never happens."""
+    global _CACHED_MODELS, _MODELS_LAST_FETCH
+    now = time.time()
+    if _CACHED_MODELS and (now - _MODELS_LAST_FETCH) < 3600:
+        return _CACHED_MODELS
+
+    discovered = []
+    if GEMINI_API_KEY:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
+            resp = requests.get(url, timeout=10)
+            if resp.status_code == 200:
+                models_data = resp.json().get("models", [])
+                flash_models = []
+                other_models = []
+                for m in models_data:
+                    methods = m.get("supportedGenerationMethods", [])
+                    name = m.get("name", "").replace("models/", "")
+                    if "generateContent" in methods and "gemini" in name.lower():
+                        # Skip experimental/deprecated/vision-only if possible
+                        if "flash" in name.lower():
+                            flash_models.append(name)
+                        else:
+                            other_models.append(name)
+                # Prefer newest flash models first (reverse sorted puts higher versions first)
+                flash_models.sort(reverse=True)
+                other_models.sort(reverse=True)
+                discovered = flash_models + other_models
+        except Exception as e:
+            print(f"Model discovery error: {e}")
+
+    if not discovered:
+        discovered = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash"]
+
+    _CACHED_MODELS = discovered
+    _MODELS_LAST_FETCH = now
+    return _CACHED_MODELS
+
+
 def call_gemini(prompt: str, system_instruction: str = ""):
     if not GEMINI_API_KEY:
         return f"Gemini API key not configured. Received: {prompt}"
 
+    models_to_try = get_active_gemini_models()[:5]
     last_error = None
-    for model_name in FALLBACK_MODELS:
+
+    for model_name in models_to_try:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
             headers = {"Content-Type": "application/json"}
@@ -67,8 +109,8 @@ def call_gemini(prompt: str, system_instruction: str = ""):
             })
 
             payload = {"contents": contents}
+            response = requests.post(url, headers=headers, json=payload, timeout=15)
 
-            response = requests.post(url, headers=headers, json=payload, timeout=30)
             if response.status_code == 200:
                 res_data = response.json()
                 candidates = res_data.get("candidates", [])
@@ -77,30 +119,42 @@ def call_gemini(prompt: str, system_instruction: str = ""):
                     if parts and "text" in parts[0]:
                         return parts[0]["text"]
             else:
-                last_error = f"Status {response.status_code}: {response.text[:200]}"
+                last_error = f"Model {model_name} -> Status {response.status_code}: {response.text[:180]}"
         except Exception as e:
-            last_error = e
+            last_error = f"Model {model_name} -> {str(e)}"
             continue
 
     return f"Error calling Gemini AI: {str(last_error)}"
 
 
 def load_central_mind():
+    global _MEMORY_CACHE
+    if _MEMORY_CACHE is not None:
+        return _MEMORY_CACHE
     try:
         res = get_file(CENTRAL_MIND_REPO, CENTRAL_MIND_PATH)
         if res and res.get("exists") and res.get("content"):
-            return json.loads(res["content"])
+            _MEMORY_CACHE = json.loads(res["content"])
+            return _MEMORY_CACHE
     except Exception:
         pass
-    return {"memory": ""}
+    _MEMORY_CACHE = {"memory": ""}
+    return _MEMORY_CACHE
 
 
-def save_central_mind(memory_data):
-    try:
-        content_str = json.dumps(memory_data, ensure_ascii=False, indent=2)
-        write_file(CENTRAL_MIND_REPO, CENTRAL_MIND_PATH, content_str, "Update Central Mind memory")
-    except Exception:
-        pass
+def save_central_mind_async(memory_data):
+    """Saves memory to GitHub in background thread so user never gets timeout."""
+    global _MEMORY_CACHE
+    _MEMORY_CACHE = memory_data
+
+    def _bg_save():
+        try:
+            content_str = json.dumps(memory_data, ensure_ascii=False, indent=2)
+            write_file(CENTRAL_MIND_REPO, CENTRAL_MIND_PATH, content_str, "Update Central Mind memory")
+        except Exception:
+            pass
+
+    threading.Thread(target=_bg_save, daemon=True).start()
 
 
 @app.post("/dynamic-run")
@@ -116,7 +170,7 @@ async def dynamic_run(request: Request):
 
     if user_message:
         new_memory = f"{old_memory}\n- User: {user_message}\n- AI: {ai_text}".strip()
-        save_central_mind({"memory": new_memory[-4000:]})
+        save_central_mind_async({"memory": new_memory[-4000:]})
 
     return {
         "reply": ai_text,
@@ -141,7 +195,7 @@ async def chat_api(request: Request):
 
     if user_message:
         new_memory = f"{old_memory}\n- User ({chat_id}): {user_message}\n- AI: {ai_text}".strip()
-        save_central_mind({"memory": new_memory[-4000:]})
+        save_central_mind_async({"memory": new_memory[-4000:]})
 
     return {
         "reply": ai_text,
