@@ -220,3 +220,24 @@ async def dev_agent_endpoint(payload: dict):
         repo=payload.get("repo", "AllRounder-AI-Android"),
         file_path=payload.get("file_path", "")
     )
+@app.post("/aura/direct-push")
+async def direct_push_endpoint(request: Request):
+    try:
+        data = await request.json()
+        repo = data.get("repo", "AllRounder-AI-Android").strip()
+        file_path = data.get("file_path", "").strip()
+        content = data.get("content", "")
+        commit_message = data.get("commit_message", f"AURA Direct Push: {file_path}").strip()
+
+        if not file_path or not content:
+            return {"status": "error", "message": "file_path અથવા content ખાલી છે."}
+
+        result = write_file(repo, file_path, content, commit_message)
+        return {
+            "status": "success",
+            "repo": repo,
+            "file_path": file_path,
+            "result": result
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
