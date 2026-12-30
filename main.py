@@ -26,9 +26,9 @@ CENTRAL_MIND_PATH = "central_mind.json"
 CENTRAL_MIND_REPO = "AllRounder-AI-Servers"
 
 FALLBACK_MODELS = [
+    "gemini-3.8-flash",
     "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash"
+    "gemini-2.5-flash-lite"
 ]
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -220,6 +220,8 @@ async def dev_agent_endpoint(payload: dict):
         repo=payload.get("repo", "AllRounder-AI-Android"),
         file_path=payload.get("file_path", "")
     )
+
+
 @app.post("/aura/direct-push")
 async def direct_push_endpoint(request: Request):
     try:
