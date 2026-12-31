@@ -98,7 +98,7 @@ def call_gemini(prompt: str, system_instruction: str = "", raw_mode: bool = Fals
         return "⚠️ GEMINI_API_KEY સેટ નથી."
 
     full_sys = system_instruction if raw_mode else f"{SUPER_MIND_PROMPT}\n\n{system_instruction}".strip()
-    parts = [{"text": prompt or "આ ફોટો ધ્યાનથી જોઈને ગુજરાતીમાં સમજાવો."}]
+    parts = [{"text": prompt or "આ ફોટો/ફાઈલ ધ્યાનથી જોઈને ગુજરાતીમાં સમજાવો."}]
     if image_b64:
         clean_b64 = image_b64.split(",", 1)[-1].strip()
         parts.append({"inline_data": {"mime_type": mime_type or "image/jpeg", "data": clean_b64}})
@@ -193,18 +193,6 @@ async def extract_and_reply_image(request: Request):
     return process_smart_reply(msg, "", "vision", image_b64=img_b64, mime_type=mime)
 
 
-@app.post("/vision")
-@app.post("/analyze-image")
-@app.post("/chat-with-image")
-@app.post("/chat/image")
-@app.post("/upload")
-@app.post("/image")
-@app.post("/multimodal")
-@app.post("/ask-image")
-async def vision_routes(request: Request):
-    return await extract_and_reply_image(request)
-
-
 @app.post("/agent")
 async def agent_api(request: Request):
     data = await request.json()
@@ -270,3 +258,8 @@ async def direct_push_endpoint(request: Request):
         return {"status": "success", "repo": repo, "file_path": file_path, "result": result}
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+
+@app.post("/{full_path:path}")
+async def catch_all_post(full_path: str, request: Request):
+    return await extract_and_reply_image(request)
