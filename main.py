@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import base64
 import threading
 import requests
 from fastapi import FastAPI, Request
@@ -38,7 +39,7 @@ SUPER_MIND_PROMPT = (
     "1. Understand Gujarati, Hindi, English, and mixed Gujlish/Hinglish even with spelling mistakes.\n"
     "2. Reply in the user's language (default to clear, natural Gujarati).\n"
     "3. Be warm, professional, and helpful—never give robotic replies.\n"
-    "4. IMPORTANT FORMATTING: Do NOT use markdown symbols like **, *, or ### in your reply. Use plain clean text, numbers (1., 2.), or simple dashes (-)."
+    "4. Do NOT use markdown symbols like **, *, or ###. Use clean plain text, numbers (1., 2.), or simple dashes (-)."
 )
 
 
@@ -92,27 +93,31 @@ def get_active_gemini_models():
     return _CACHED_MODELS
 
 
-def call_gemini(prompt: str, system_instruction: str = "", raw_mode: bool = False):
+def call_gemini(prompt: str, system_instruction: str = "", raw_mode: bool = False, image_b64: str = None, mime_type: str = "image/jpeg"):
     if not GEMINI_API_KEY:
         return "⚠️ GEMINI_API_KEY સેટ નથી."
 
     full_sys = system_instruction if raw_mode else f"{SUPER_MIND_PROMPT}\n\n{system_instruction}".strip()
-    last_error = None
+    parts = [{"text": prompt or "આ ફોટો ધ્યાનથી જોઈને ગુજરાતીમાં સમજાવો."}]
+    if image_b64:
+        clean_b64 = image_b64.split(",", 1)[-1].strip()
+        parts.append({"inline_data": {"mime_type": mime_type or "image/jpeg", "data": clean_b64}})
 
+    last_error = None
     for model_name in get_active_gemini_models()[:5]:
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={GEMINI_API_KEY}"
             payload = {
                 "system_instruction": {"parts": [{"text": full_sys}]},
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}]
+                "contents": [{"role": "user", "parts": parts}]
             }
-            resp = requests.post(url, headers={"Content-Type": "application/json"}, json=payload, timeout=20)
+            resp = requests.post(url, headers={"Content-Type": "application/json"}, json=payload, timeout=25)
             if resp.status_code == 200:
                 cands = resp.json().get("candidates", [])
                 if cands:
-                    parts = cands[0].get("content", {}).get("parts", [])
-                    if parts and "text" in parts[0]:
-                        out = parts[0]["text"]
+                    out_parts = cands[0].get("content", {}).get("parts", [])
+                    if out_parts and "text" in out_parts[0]:
+                        out = out_parts[0]["text"]
                         return out if raw_mode else clean_reply(out)
             else:
                 last_error = f"{model_name} ({resp.status_code})"
@@ -151,11 +156,11 @@ def save_central_mind_async(memory_data):
     threading.Thread(target=_bg, daemon=True).start()
 
 
-def process_smart_reply(user_message: str, extra_memory: str = "", tag: str = "chat"):
+def process_smart_reply(user_message: str, extra_memory: str = "", tag: str = "chat", image_b64: str = None, mime_type: str = "image/jpeg"):
     mind = load_central_mind()
     old_mem = mind.get("memory", "")
     sys_extra = f"Permanent Memory:\n{old_mem}\n{extra_memory}".strip()
-    ai_text = call_gemini(user_message, sys_extra)
+    ai_text = call_gemini(user_message, sys_extra, image_b64=image_b64, mime_type=mime_type)
 
     if user_message:
         new_mem = f"{old_mem}\n- User ({tag}): {user_message}\n- AI: {ai_text[:300]}".strip()
@@ -164,20 +169,56 @@ def process_smart_reply(user_message: str, extra_memory: str = "", tag: str = "c
     return {"reply": ai_text, "response": ai_text, "answer": ai_text, "status": "success"}
 
 
+async def extract_and_reply_image(request: Request):
+    ctype = (request.headers.get("content-type") or "").lower()
+    msg, img_b64, mime = "", None, "image/jpeg"
+    try:
+        if "multipart/form-data" in ctype:
+            form = await request.form()
+            msg = str(form.get("message") or form.get("prompt") or form.get("command") or form.get("question") or "")
+            for v in form.values():
+                if hasattr(v, "read"):
+                    raw_bytes = await v.read()
+                    if raw_bytes:
+                        img_b64 = base64.b64encode(raw_bytes).decode("utf-8")
+                        mime = getattr(v, "content_type", None) or "image/jpeg"
+                        break
+        else:
+            data = await request.json()
+            msg = data.get("message") or data.get("prompt") or data.get("command") or ""
+            img_b64 = data.get("image") or data.get("image_base64") or data.get("base64") or data.get("file")
+            mime = data.get("mime_type") or "image/jpeg"
+    except Exception as e:
+        return {"reply": f"⚠️ ફોટો વાંચવામાં એરર: {e}", "status": "error"}
+    return process_smart_reply(msg, "", "vision", image_b64=img_b64, mime_type=mime)
+
+
+@app.post("/vision")
+@app.post("/analyze-image")
+@app.post("/chat-with-image")
+@app.post("/chat/image")
+@app.post("/upload")
+@app.post("/image")
+@app.post("/multimodal")
+@app.post("/ask-image")
+async def vision_routes(request: Request):
+    return await extract_and_reply_image(request)
+
+
 @app.post("/agent")
 async def agent_api(request: Request):
     data = await request.json()
     msg = data.get("command") or data.get("message") or data.get("prompt") or ""
-    mem = data.get("memory_context") or ""
-    return process_smart_reply(msg, mem, "agent")
+    img = data.get("image") or data.get("image_base64")
+    return process_smart_reply(msg, data.get("memory_context") or "", "agent", image_b64=img)
 
 
 @app.post("/chat")
 async def chat_api(request: Request):
     data = await request.json()
     msg = data.get("message") or data.get("prompt") or ""
-    mem = data.get("memory_context") or ""
-    return process_smart_reply(msg, mem, data.get("chatId") or "chat")
+    img = data.get("image") or data.get("image_base64")
+    return process_smart_reply(msg, data.get("memory_context") or "", data.get("chatId") or "chat", image_b64=img)
 
 
 @app.post("/dynamic-run")
