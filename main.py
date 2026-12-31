@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import threading
@@ -32,14 +33,22 @@ _MODELS_LAST_FETCH = 0
 _MEMORY_CACHE = None
 
 SUPER_MIND_PROMPT = (
-    "You are AURA (All-Rounder AI), an advanced, intelligent, Jarvis-like Super-Mind AI assistant created by Alpesh. "
-    "Core Rules:\n"
-    "1. Language & Typo Mastery: Fluently understand Gujarati, Hindi, English, and mixed Gujlish/Hinglish. "
-    "Automatically understand spelling mistakes, broken grammar, or voice-typing errors without complaining.\n"
-    "2. Reply Language: Always reply in the same language the user used (default to clear, natural Gujarati if mixed).\n"
-    "3. Tone: Be warm, smart, professional, and human-like—never give robotic replies like 'કામ થઈ ગયું છે'.\n"
-    "4. Capabilities: You can teach anything, write code, answer study/exam questions, explain screens, plan projects, and help operate the phone."
+    "You are AURA (All-Rounder AI), an intelligent Jarvis-like AI assistant created by Alpesh. "
+    "Rules:\n"
+    "1. Understand Gujarati, Hindi, English, and mixed Gujlish/Hinglish even with spelling mistakes.\n"
+    "2. Reply in the user's language (default to clear, natural Gujarati).\n"
+    "3. Be warm, professional, and helpful—never give robotic replies.\n"
+    "4. IMPORTANT FORMATTING: Do NOT use markdown symbols like **, *, or ### in your reply. Use plain clean text, numbers (1., 2.), or simple dashes (-)."
 )
+
+
+def clean_reply(text: str) -> str:
+    if not text:
+        return ""
+    text = text.replace("**", "").replace("__", "")
+    text = re.sub(r"^#{1,6}\s*", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\*\s+", "• ", text, flags=re.MULTILINE)
+    return text.strip()
 
 
 @app.get("/")
@@ -83,11 +92,11 @@ def get_active_gemini_models():
     return _CACHED_MODELS
 
 
-def call_gemini(prompt: str, system_instruction: str = ""):
+def call_gemini(prompt: str, system_instruction: str = "", raw_mode: bool = False):
     if not GEMINI_API_KEY:
         return "⚠️ GEMINI_API_KEY સેટ નથી."
 
-    full_sys = f"{SUPER_MIND_PROMPT}\n\n{system_instruction}".strip()
+    full_sys = system_instruction if raw_mode else f"{SUPER_MIND_PROMPT}\n\n{system_instruction}".strip()
     last_error = None
 
     for model_name in get_active_gemini_models()[:5]:
@@ -103,7 +112,8 @@ def call_gemini(prompt: str, system_instruction: str = ""):
                 if cands:
                     parts = cands[0].get("content", {}).get("parts", [])
                     if parts and "text" in parts[0]:
-                        return parts[0]["text"]
+                        out = parts[0]["text"]
+                        return out if raw_mode else clean_reply(out)
             else:
                 last_error = f"{model_name} ({resp.status_code})"
         except Exception as e:
@@ -181,7 +191,7 @@ async def handle_mini_tool(request: Request):
     data = await request.json()
     prompt = data.get("prompt") or data.get("message") or ""
     sys_inst = "Create a single-file working HTML/CSS/JS tool. Output ONLY raw HTML without markdown backticks."
-    code = call_gemini(prompt, sys_inst).replace("```html", "").replace("```", "").strip()
+    code = call_gemini(prompt, sys_inst, raw_mode=True).replace("```html", "").replace("```", "").strip()
     return {"status": "success", "html": code, "code": code, "reply": code, "response": code}
 
 
